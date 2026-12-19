@@ -128,15 +128,16 @@ input.edit{flex:1}
     }
     if(editing===t.id){
       var inp = el('input','edit'); inp.type='text'; inp.value=t.title; inp.maxLength=200;
-      inp.onkeydown = function(e){ if(e.key==='Enter'){ var v=inp.value.trim(); if(v){ t.title=v; } editing=null; save(t);} if(e.key==='Escape'){ editing=null; render(); } };
+      inp.onkeydown = function(e){ if(e.key==='Enter') commit(t, inp.value); if(e.key==='Escape'){ editing=null; if(!t.title) remove(t.id); else render(); } };
       r.appendChild(inp); setTimeout(function(){ inp.focus(); inp.select(); },0);
-      var ok = el('button','ic','✓'); ok.onclick=function(){ var v=inp.value.trim(); if(v) t.title=v; editing=null; save(t); }; r.appendChild(ok);
+      var ok = el('button','ic','✓'); ok.onclick=function(){ commit(t, inp.value); }; r.appendChild(ok);
     } else {
-      var tt = el('div','t'+(done?' done':''), t.title);
+      var tt = el('div','t'+(done?' done':''), t.title || '(empty)');
       if(badge){ var b = el('span','badge','  '+badge); tt.appendChild(b); }
       r.appendChild(tt);
-      if(t.kind==='group'){ var p = el('button','ic','＋'); p.title='Add subtask'; p.onclick=function(){ addSub(t); }; r.appendChild(p); }
+      if(t.kind==='group'){ var p = el('button','ic','↳'); p.title='Add subtask inside this group'; p.onclick=function(){ addSub(t); }; r.appendChild(p); }
       var e = el('button','ic','✎'); e.title='Edit'; e.onclick=function(){ editing=t.id; render(); }; r.appendChild(e);
+      var pl = el('button','ic','＋'); pl.title='Add a '+(t.kind==='sub'?'subtask':t.kind==='group'?'cyclical group':'daily task')+' below'; pl.onclick=function(){ addAfter(t); }; r.appendChild(pl);
     }
     var d = el('button','ic'+(confirmDel===t.id?' warn':''), confirmDel===t.id?'Delete?':'✕'); d.title='Delete';
     d.onclick = function(){ if(confirmDel===t.id){ confirmDel=null; remove(t.id); } else { confirmDel=t.id; render(); setTimeout(function(){ if(confirmDel===t.id){ confirmDel=null; render(); } },3000); } };
@@ -144,11 +145,31 @@ input.edit{flex:1}
     return r;
   }
 
+  function commit(t, v){
+    v = v.trim(); editing = null;
+    if(!v && !t.title){ remove(t.id); return; }
+    if(v) t.title = v;
+    save(t);
+  }
+  function reopen(gid){
+    var g = live().filter(function(x){return x.id===gid;})[0];
+    if(g && g.completedOn){ g.completedOn = null; save(g); }
+  }
+  function orderAfter(t){
+    var sibs = live().filter(function(x){ return t.kind==='sub' ? x.parent===t.parent : x.kind!=='sub'; }).sort(function(a,b){return (a.order||0)-(b.order||0);});
+    var i = sibs.findIndex(function(x){return x.id===t.id;}), nx = sibs[i+1];
+    return nx ? ((t.order||0)+(nx.order||0))/2 : (t.order||0)+1000;
+  }
+  function addAfter(t){
+    var n = {id:uid(), kind:t.kind, title:'', order:orderAfter(t)};
+    if(t.kind==='sub'){ n.parent = t.parent; n.done = false; reopen(t.parent); }
+    editing = n.id; save(n);
+  }
   function addSub(g){
-    var s = {id:uid(), kind:'sub', parent:g.id, title:'New subtask', done:false, order:Date.now()};
-    editing = s.id;
-    if(g.completedOn){ g.completedOn=null; save(g); }
-    save(s);
+    var subs = live().filter(function(x){return x.parent===g.id;}).sort(function(a,b){return (a.order||0)-(b.order||0);});
+    var last = subs[subs.length-1];
+    var n = {id:uid(), kind:'sub', parent:g.id, title:'', done:false, order: last ? (last.order||0)+1000 : Date.now()};
+    reopen(g.id); editing = n.id; save(n);
   }
 
   document.getElementById('addBtn').onclick = function(){
