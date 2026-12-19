@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Daily &amp; Cyclical Tasks</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#2f6fed">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f6f3;--card:#fff;--text:#1d1d1b;--mute:#76766f;--line:#dcdcd5;--acc:#2f6fed;--ok:#2e9d5b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#171716;--card:#232321;--text:#ececE8;--mute:#9a9a92;--line:#3a3a36;--acc:#6f9bff;--ok:#4cc27f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#171716;--card:#232321;--text:#ececE8;--mute:#9a9a92;--line:#3a3a36;--acc:#6f9bff;--ok:#4cc27f;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px 14px 40px}
+h1{font-size:20px;margin:6px 0 2px}
+.sub{color:var(--mute);font-size:13px;margin-bottom:14px}
+.row{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0;min-height:46px}
+.row.child{margin-left:30px}
+.row.group{font-weight:600;background:transparent;border-style:dashed}
+.chk{flex:none;width:24px;height:24px;border-radius:50%;border:2px solid var(--mute);background:none;cursor:pointer;display:grid;place-items:center;color:#fff;font-size:14px;padding:0}
+.chk.on{background:var(--ok);border-color:var(--ok)}
+.t{flex:1;min-width:0;overflow-wrap:anywhere}
+.t.done{color:var(--mute);text-decoration:line-through}
+.badge{font-size:12px;color:var(--mute);font-weight:400}
+button.ic{flex:none;background:none;border:0;color:var(--mute);cursor:pointer;font-size:16px;padding:6px;border-radius:6px;min-width:32px}
+button.ic:hover{background:var(--bg);color:var(--text)}
+button.ic.warn{color:#d33;font-size:13px}
+input[type=text],select{font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:0}
+input.edit{flex:1}
+.add{display:flex;gap:8px;margin-top:18px;flex-wrap:wrap}
+.add input{flex:1;min-width:140px}
+.btn{font:inherit;background:var(--acc);color:#fff;border:0;border-radius:8px;padding:8px 16px;cursor:pointer}
+.btn.sec{background:var(--card);color:var(--text);border:1px solid var(--line)}
+.empty{color:var(--mute);text-align:center;padding:30px 0}
+.foot{margin-top:26px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;color:var(--mute);font-size:12px}
+.sec-h{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin:16px 0 0}
+</style>
+</head>
+<body>
+<main>
+  <h1>My tasks</h1>
+  <div class="sub" id="sub"></div>
+  <div id="list"></div>
+  <div class="add">
+    <input type="text" id="newTitle" placeholder="New task…" maxlength="200">
+    <select id="newKind"><option value="daily">Daily task</option><option value="group">Cyclical group</option></select>
+    <button class="btn" id="addBtn">Add</button>
+  </div>
+  <div class="foot"><span id="status"></span><button class="btn sec" id="syncBtn">Sync</button><button class="btn sec" id="exp">Export backup</button><button class="btn sec" id="impBtn">Import</button><input type="file" id="imp" accept=".json" hidden></div>
+  <div id="panel" hidden style="margin-top:14px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;display:none;gap:8px;flex-direction:column">
+    <div class="badge">Sync via a private GitHub Gist you own. Create a token at github.com/settings/tokens (classic, tick only “gist”). Paste the same token on every device. Leave Gist ID empty on the first device; it is filled in for you. Paste it on your other devices.</div>
+    <input type="password" id="tok" placeholder="GitHub token" autocomplete="off">
+    <input type="text" id="gid" placeholder="Gist ID (empty on first device)" autocomplete="off">
+    <div style="display:flex;gap:8px"><button class="btn" id="saveCfg">Save &amp; sync</button><button class="btn sec" id="offCfg">Disconnect</button></div>
+  </div>
+</main>
+<script>
+(function(){
+  var tasks = [];           // {updatedAt, deleted, id, kind:'daily'|'group'|'sub', parent, title, doneOn, done, completedOn, order}
+  var editing = null, confirmDel = null;
+  var LS = 'tasks-v1';
+
+  function today(){ var d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+  function uid(){ return 't'+Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
+  function lsLoad(){ try{ return JSON.parse(localStorage.getItem(LS)||'[]'); }catch(e){ return []; } }
+  function lsSave(){ try{ localStorage.setItem(LS, JSON.stringify(tasks)); }catch(e){} }
+  function el(tag, cls, txt){ var e=document.createElement(tag); if(cls) e.className=cls; if(txt!=null) e.textContent=txt; return e; }
+
+  function live(){ return tasks.filter(function(t){return !t.deleted;}); }
+  function save(t){
+    t.updatedAt = Date.now();
+    var i = tasks.findIndex(function(x){return x.id===t.id;});
+    if(i<0) tasks.push(t); else tasks[i]=t;
+    lsSave(); schedule(); render();
+  }
+  function remove(id){
+    var now = Date.now();
+    tasks.forEach(function(t){ if(t.id===id||t.parent===id){ t.deleted=true; t.updatedAt=now; } });
+    lsSave(); schedule(); render();
+  }
+
+  // Cyclical reset: a group whose subtasks were all completed on an earlier day starts afresh.
+  function maintain(){
+    var td = today();
+    live().filter(function(t){return t.kind==='group';}).forEach(function(g){
+      var subs = live().filter(function(s){return s.parent===g.id;});
+      if(!subs.length) return;
+      var all = subs.every(function(s){return s.done;});
+      if(all && !g.completedOn){ g.completedOn = td; save(g); }
+      else if(all && g.completedOn < td){
+        subs.forEach(function(s){ s.done=false; save(s); });
+        g.completedOn = null; save(g);
+      } else if(!all && g.completedOn){ g.completedOn = null; save(g); }
+    });
+  }
+
+  function setStatus(s){ document.getElementById('status').textContent = s; }
+
+  function render(){
+    var td = today(), list = document.getElementById('list');
+    list.textContent = '';
+    document.getElementById('sub').textContent = new Date().toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'});
+    var tops = live().filter(function(t){return t.kind!=='sub';}).sort(function(a,b){return (a.order||0)-(b.order||0);});
+    if(!tops.length){ list.appendChild(el('div','empty','No tasks yet. Add one below.')); return; }
+    tops.forEach(function(t){
+      if(t.kind==='daily') list.appendChild(rowFor(t, t.doneOn===td, false));
+      else {
+        var subs = live().filter(function(s){return s.parent===t.id;}).sort(function(a,b){return (a.order||0)-(b.order||0);});
+        var n = subs.filter(function(s){return s.done;}).length;
+        list.appendChild(rowFor(t, false, false, subs.length? n+'/'+subs.length : 'empty'));
+        subs.forEach(function(s){ list.appendChild(rowFor(s, s.done, true)); });
+      }
+    });
+  }
+
+  function rowFor(t, done, child, badge){
+    var r = el('div','row'+(child?' child':'')+(t.kind==='group'?' group':''));
+    if(t.kind!=='group'){
+      var c = el('button','chk'+(done?' on':''), done?'✓':''); c.setAttribute('aria-label','Toggle '+t.title);
+      c.onclick = function(){
+        if(t.kind==='daily'){ t.doneOn = done ? null : today(); }
+        else t.done = !t.done;
+        save(t); if(t.kind==='sub') maintain();
+      };
+      r.appendChild(c);
+    }
+    if(editing===t.id){
+      var inp = el('input','edit'); inp.type='text'; inp.value=t.title; inp.maxLength=200;
+      inp.onkeydown = function(e){ if(e.key==='Enter'){ var v=inp.value.trim(); if(v){ t.title=v; } editing=null; save(t);} if(e.key==='Escape'){ editing=null; render(); } };
+      r.appendChild(inp); setTimeout(function(){ inp.focus(); inp.select(); },0);
+      var ok = el('button','ic','✓'); ok.onclick=function(){ var v=inp.value.trim(); if(v) t.title=v; editing=null; save(t); }; r.appendChild(ok);
+    } else {
+      var tt = el('div','t'+(done?' done':''), t.title);
+      if(badge){ var b = el('span','badge','  '+badge); tt.appendChild(b); }
+      r.appendChild(tt);
+      if(t.kind==='group'){ var p = el('button','ic','＋'); p.title='Add subtask'; p.onclick=function(){ addSub(t); }; r.appendChild(p); }
+      var e = el('button','ic','✎'); e.title='Edit'; e.onclick=function(){ editing=t.id; render(); }; r.appendChild(e);
+    }
+    var d = el('button','ic'+(confirmDel===t.id?' warn':''), confirmDel===t.id?'Delete?':'✕'); d.title='Delete';
+    d.onclick = function(){ if(confirmDel===t.id){ confirmDel=null; remove(t.id); } else { confirmDel=t.id; render(); setTimeout(function(){ if(confirmDel===t.id){ confirmDel=null; render(); } },3000); } };
+    r.appendChild(d);
+    return r;
+  }
+
+  function addSub(g){
+    var s = {id:uid(), kind:'sub', parent:g.id, title:'New subtask', done:false, order:Date.now()};
+    editing = s.id;
+    if(g.completedOn){ g.completedOn=null; save(g); }
+    save(s);
+  }
+
+  document.getElementById('addBtn').onclick = function(){
+    var i = document.getElementById('newTitle'), v = i.value.trim(); if(!v) return;
+    var kind = document.getElementById('newKind').value;
+    save({id:uid(), kind:kind, title:v, order:Date.now()});
+    i.value=''; i.focus();
+  };
+  document.getElementById('newTitle').onkeydown = function(e){ if(e.key==='Enter') document.getElementById('addBtn').click(); };
+
+  document.getElementById('exp').onclick = async function(){
+    var data = JSON.stringify(tasks,null,1);
+    
+    var a = document.createElement('a'); a.href = 'data:application/json,'+encodeURIComponent(data); a.download='tasks-backup.json'; a.click();
+  };
+  document.getElementById('impBtn').onclick = function(){ document.getElementById('imp').click(); };
+  document.getElementById('imp').onchange = function(e){
+    var f = e.target.files[0]; if(!f) return;
+    f.text().then(function(txt){
+      var arr = JSON.parse(txt); if(!Array.isArray(arr)) return;
+      arr.forEach(function(t){ if(t && t.id && t.title && t.kind) save(t); });
+    }).catch(function(){ setStatus('Import failed'); });
+  };
+
+  function refresh(){ maintain(); render(); }
+  document.addEventListener('visibilitychange', function(){ if(!document.hidden) refresh(); });
+  setInterval(refresh, 60000);
+
+  // ---- Sync via private GitHub Gist (last-write-wins per task) ----
+  var cfg = {}, syncing = false, timer = null;
+  try{ cfg = JSON.parse(localStorage.getItem('tasks-sync')||'{}'); }catch(e){}
+  function saveCfg(){ try{ localStorage.setItem('tasks-sync', JSON.stringify(cfg)); }catch(e){} }
+  function schedule(){ if(!cfg.token) return; clearTimeout(timer); timer = setTimeout(sync, 1500); }
+  function gh(path, opt){
+    opt = opt || {}; opt.headers = {Authorization:'Bearer '+cfg.token, Accept:'application/vnd.github+json'};
+    return fetch('https://api.github.com'+path, opt).then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); });
+  }
+  async function sync(){
+    if(!cfg.token || syncing) return; syncing = true; setStatus('Syncing…');
+    try{
+      if(!cfg.gist){
+        var g = await gh('/gists',{method:'POST',body:JSON.stringify({description:'Task manager data',public:false,files:{'tasks.json':{content:JSON.stringify(tasks)}}})});
+        cfg.gist = g.id; saveCfg(); fillPanel();
+      } else {
+        var g2 = await gh('/gists/'+cfg.gist), f = g2.files['tasks.json'], remote = [];
+        if(f) remote = JSON.parse((f.truncated ? await (await fetch(f.raw_url)).text() : f.content) || '[]');
+        var rm = {}, lm = {}, push = false;
+        remote.forEach(function(r){ rm[r.id]=r; });
+        tasks.forEach(function(t){ lm[t.id]=t; if(!rm[t.id] || (t.updatedAt||0) > (rm[t.id].updatedAt||0)) push = true; });
+        var changed = false;
+        remote.forEach(function(r){ var l = lm[r.id]; if(!l){ tasks.push(r); changed = true; } else if((r.updatedAt||0) > (l.updatedAt||0)){ tasks[tasks.indexOf(l)] = r; changed = true; } });
+        lsSave(); if(changed) render();
+        if(push) await gh('/gists/'+cfg.gist,{method:'PATCH',body:JSON.stringify({files:{'tasks.json':{content:JSON.stringify(tasks)}}})});
+      }
+      setStatus('Synced '+new Date().toLocaleTimeString());
+    }catch(e){ setStatus('Sync failed ('+e.message+'). Saved on this device'); }
+    syncing = false;
+  }
+  function fillPanel(){ document.getElementById('tok').value = cfg.token||''; document.getElementById('gid').value = cfg.gist||''; }
+  document.getElementById('syncBtn').onclick = function(){ var p = document.getElementById('panel'); p.style.display = p.style.display==='flex' ? 'none' : 'flex'; p.hidden = false; fillPanel(); };
+  document.getElementById('saveCfg').onclick = function(){ cfg.token = document.getElementById('tok').value.trim(); cfg.gist = document.getElementById('gid').value.trim(); saveCfg(); sync(); };
+  document.getElementById('offCfg').onclick = function(){ cfg = {}; saveCfg(); fillPanel(); setStatus('Saved on this device only'); };
+  document.addEventListener('visibilitychange', function(){ if(!document.hidden) sync(); });
+  setInterval(sync, 60000);
+
+  tasks = lsLoad(); refresh();
+  setStatus(cfg.token ? 'Syncing…' : 'Saved on this device only');
+  sync();
+  if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function(){});
+})();
+</script>
+</body>
+</html>
