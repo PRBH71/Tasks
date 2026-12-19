@@ -14,8 +14,10 @@
 html,body{margin:0}
 body{background:var(--bg);color:var(--text);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:640px;margin:0 auto;padding:16px 14px 40px}
-h1{font-size:20px;margin:6px 0 2px}
-.sub{color:var(--mute);font-size:13px;margin-bottom:14px}
+h1{font-size:20px;margin:0 0 2px}
+.sub{color:var(--mute);font-size:13px}
+.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--bg);margin:0 -14px 8px;padding:10px 14px;border-bottom:1px solid var(--line)}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:6}
 .row{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0;min-height:46px}
 .row.child{margin-left:30px}
 .row.group{font-weight:600;background:transparent;border-style:dashed}
@@ -40,8 +42,7 @@ input.edit{flex:1}
 </head>
 <body>
 <main>
-  <h1>My tasks</h1>
-  <div class="sub" id="sub"></div>
+  <header class="top"><div><h1>My tasks</h1><div class="sub" id="sub"></div></div><button class="btn sec" id="undo" hidden>Undo delete</button></header>
   <div id="list"></div>
   <div class="add">
     <input type="text" id="newTitle" placeholder="New task…" maxlength="200">
@@ -59,7 +60,7 @@ input.edit{flex:1}
 <script>
 (function(){
   var tasks = [];           // {updatedAt, deleted, id, kind:'daily'|'group'|'sub', parent, title, doneOn, done, completedOn, order}
-  var editing = null, confirmDel = null;
+  var editing = null, confirmDel = null, undoStack = [], undoSeq = 0;
   var LS = 'tasks-v1';
 
   function today(){ var d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
@@ -75,9 +76,16 @@ input.edit{flex:1}
     if(i<0) tasks.push(t); else tasks[i]=t;
     lsSave(); schedule(); render();
   }
-  function remove(id){
+  function remove(id, silent){
+    var now = Date.now(), gone = [];
+    tasks.forEach(function(t){ if(!t.deleted && (t.id===id||t.parent===id)){ t.deleted=true; t.updatedAt=now; gone.push(t.id); } });
+    if(!silent && gone.length){ undoStack.push({ids:gone, seq:++undoSeq}); if(undoStack.length>20) undoStack.shift(); }
+    lsSave(); schedule(); render();
+  }
+  function undoDelete(){
+    var e = undoStack.pop(); if(!e) return;
     var now = Date.now();
-    tasks.forEach(function(t){ if(t.id===id||t.parent===id){ t.deleted=true; t.updatedAt=now; } });
+    tasks.forEach(function(t){ if(e.ids.indexOf(t.id)>=0){ t.deleted=false; t.updatedAt=now; } });
     lsSave(); schedule(); render();
   }
 
@@ -101,6 +109,7 @@ input.edit{flex:1}
   function render(){
     var td = today(), list = document.getElementById('list');
     list.textContent = '';
+    document.getElementById('undo').hidden = !undoStack.length;
     document.getElementById('sub').textContent = new Date().toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'});
     var tops = live().filter(function(t){return t.kind!=='sub';}).sort(function(a,b){return (a.order||0)-(b.order||0);});
     if(!tops.length){ list.appendChild(el('div','empty','No tasks yet. Add one below.')); return; }
@@ -128,7 +137,7 @@ input.edit{flex:1}
     }
     if(editing===t.id){
       var inp = el('input','edit'); inp.type='text'; inp.value=t.title; inp.maxLength=200;
-      inp.onkeydown = function(e){ if(e.key==='Enter') commit(t, inp.value); if(e.key==='Escape'){ editing=null; if(!t.title) remove(t.id); else render(); } };
+      inp.onkeydown = function(e){ if(e.key==='Enter') commit(t, inp.value); if(e.key==='Escape'){ editing=null; if(!t.title) remove(t.id, true); else render(); } };
       r.appendChild(inp); setTimeout(function(){ inp.focus(); inp.select(); },0);
       var ok = el('button','ic','✓'); ok.onclick=function(){ commit(t, inp.value); }; r.appendChild(ok);
     } else {
@@ -147,7 +156,7 @@ input.edit{flex:1}
 
   function commit(t, v){
     v = v.trim(); editing = null;
-    if(!v && !t.title){ remove(t.id); return; }
+    if(!v && !t.title){ remove(t.id, true); return; }
     if(v) t.title = v;
     save(t);
   }
@@ -172,6 +181,7 @@ input.edit{flex:1}
     reopen(g.id); editing = n.id; save(n);
   }
 
+  document.getElementById('undo').onclick = undoDelete;
   document.getElementById('addBtn').onclick = function(){
     var i = document.getElementById('newTitle'), v = i.value.trim(); if(!v) return;
     var kind = document.getElementById('newKind').value;
@@ -202,13 +212,13 @@ input.edit{flex:1}
   var cfg = {}, syncing = false, timer = null;
   try{ cfg = JSON.parse(localStorage.getItem('tasks-sync')||'{}'); }catch(e){}
   function saveCfg(){ try{ localStorage.setItem('tasks-sync', JSON.stringify(cfg)); }catch(e){} }
-  function schedule(){ if(!cfg.token) return; clearTimeout(timer); timer = setTimeout(sync, 1500); }
+  function schedule(){ if(!cfg.token) return; clearTimeout(timer); timer = setTimeout(sync, undoStack.length ? 10000 : 1500); }
   function gh(path, opt){
     opt = opt || {}; opt.headers = {Authorization:'Bearer '+cfg.token, Accept:'application/vnd.github+json'};
     return fetch('https://api.github.com'+path, opt).then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); });
   }
   async function sync(){
-    if(!cfg.token || syncing) return; syncing = true; setStatus('Syncing…');
+    if(!cfg.token || syncing) return; syncing = true; var mark = undoSeq; setStatus('Syncing…');
     try{
       if(!cfg.gist){
         var g = await gh('/gists',{method:'POST',body:JSON.stringify({description:'Task manager data',public:false,files:{'tasks.json':{content:JSON.stringify(tasks)}}})});
@@ -224,6 +234,7 @@ input.edit{flex:1}
         lsSave(); if(changed) render();
         if(push) await gh('/gists/'+cfg.gist,{method:'PATCH',body:JSON.stringify({files:{'tasks.json':{content:JSON.stringify(tasks)}}})});
       }
+      undoStack = undoStack.filter(function(e){ return e.seq > mark; }); render();
       setStatus('Synced '+new Date().toLocaleTimeString());
     }catch(e){ setStatus('Sync failed ('+e.message+'). Saved on this device'); }
     syncing = false;
